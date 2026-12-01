@@ -57,11 +57,13 @@ bluerov_video_viewer:
     frame_id: "bluerov_camera"
     show_window: true
     publish_ros_topic: true
+    publish_camera_info: false
 ```
 
 | Parameter | Launch default | Description |
 | --- | --- | --- |
 | `port` | `5601` | Local UDP port carrying the H.264/RTP stream. |
+| `auto_port_fallback` | `true` | Try the other standard port (5600 or 5601) if binding fails or no frames arrive. |
 | `pipeline` | empty | Complete custom GStreamer pipeline. Empty uses the generated default pipeline. |
 | `window_name` | `BlueROV camera` | Title of the display window. |
 | `frame_id` | `bluerov_camera` | Frame ID assigned to published image messages. |
@@ -69,11 +71,16 @@ bluerov_video_viewer:
 | `reconnect_interval` | `1.0` | Seconds to wait before retrying a failed pipeline. |
 | `show_window` | `true` | Enables or disables the OpenCV display window. |
 | `publish_ros_topic` | `true` | Enables or disables publication of `/image_raw`. |
+| `publish_camera_info` | `false` | Publishes `/camera_info` alongside `/image_raw` when both publication options are enabled. |
 
 The receiver listens on all local network interfaces. In BlueOS, configure the
 video stream destination to use the current PC's IP address and the same UDP
 `port` specified in `param/bluerov_video.yaml`. The stream will not arrive if
 BlueOS points to another computer, an old DHCP address, or a different port.
+With fallback enabled, the generated pipeline alternates between 5601 and 5600
+on errors or frame timeouts. BlueOS must send to the port selected. Disable
+`auto_port_fallback` to use only the configured port. Custom pipelines manage
+their own ports and are not changed by fallback.
 
 To find the current PC network addresses, run:
 
@@ -118,6 +125,10 @@ When `publish_ros_topic` is enabled, the node publishes:
 ```text
 /image_raw  sensor_msgs/msg/Image  (BGR8)
 ```
+
+Set `publish_camera_info: true` to also publish `sensor_msgs/msg/CameraInfo`
+on `/camera_info`. It carries the decoded image dimensions, timestamp, and
+frame ID. Its intrinsics are zero because no camera calibration is loaded.
 
 Confirm that frames are being published:
 

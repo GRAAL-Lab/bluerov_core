@@ -12,24 +12,36 @@ def generate_launch_description():
     dvl_ip = LaunchConfiguration('dvl_ip')
     sonar_ip = LaunchConfiguration('sonar_ip')
     host_ip = LaunchConfiguration('host_ip')
+    ugps_enabled = LaunchConfiguration('ugps_enabled')
+    ugps_url = LaunchConfiguration('ugps_url')
     camera_enabled = LaunchConfiguration('camera_enabled')
     camera_port = LaunchConfiguration('camera_port')
 
     return LaunchDescription([
         DeclareLaunchArgument(
             'dvl_ip',
-            default_value='192.168.2.125',
+            default_value='192.168.2.95',
             description='Water Linked A50 DVL IP address',
         ),
         DeclareLaunchArgument(
             'sonar_ip',
-            default_value='192.168.2.197',
+            default_value='192.168.2.50',
             description='Water Linked Sonar 3D-15 IP address',
         ),
         DeclareLaunchArgument(
             'host_ip',
             default_value='192.168.2.1',
             description="This computer's sensor-network IPv4 address",
+        ),
+        DeclareLaunchArgument(
+            'ugps_enabled',
+            default_value='true',
+            description='Start the Water Linked UGPS G2 ROS interface',
+        ),
+        DeclareLaunchArgument(
+            'ugps_url',
+            default_value='http://192.168.2.94',
+            description='Water Linked UGPS G2 HTTP API URL',
         ),
         DeclareLaunchArgument(
             'camera_enabled',
@@ -60,12 +72,22 @@ def generate_launch_description():
             condition=IfCondition(camera_enabled),
             name='bluerov_video_viewer',
             output='screen',
-            parameters=[{
-                'port': ParameterValue(camera_port, value_type=int),
-                'show_window': False,
-                'publish_ros_topic': True,
-            }],
-            remappings=[('image_raw', 'camera/image_raw')],
+            parameters=[
+                PathJoinSubstitution([
+                    FindPackageShare('bridge'),
+                    'param',
+                    'bluerov_video.yaml',
+                ]),
+                {
+                    'port': ParameterValue(camera_port, value_type=int),
+                    'show_window': False,
+                    'publish_ros_topic': True,
+                },
+            ],
+            remappings=[
+                ('image_raw', '/camera/image_raw'),
+                ('camera_info', '/camera/camera_info'),
+            ],
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
@@ -89,5 +111,16 @@ def generate_launch_description():
                 ])
             ),
             launch_arguments={'ip_address': dvl_ip}.items(),
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                PathJoinSubstitution([
+                    FindPackageShare('uwgpsg2_ros2_interface'),
+                    'launch',
+                    'start_waterlinked_interface_bttm_side.launch.py',
+                ])
+            ),
+            condition=IfCondition(ugps_enabled),
+            launch_arguments={'ugps_url': ugps_url}.items(),
         ),
     ])

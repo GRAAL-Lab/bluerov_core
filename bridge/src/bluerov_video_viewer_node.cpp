@@ -16,6 +16,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/image_encodings.hpp>
+#include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
 
 using namespace std::chrono_literals;
@@ -28,9 +29,12 @@ public:
   {
     const int port = declare_parameter<int>("port", 5600);
     pipeline_description_ = declare_parameter<std::string>("pipeline", "");
+    auto_port_fallback_ = declare_parameter<bool>("auto_port_fallback", true);
+    active_port_ = port;
     window_name_ = declare_parameter<std::string>("window_name", "BlueROV camera");
     frame_id_ = declare_parameter<std::string>("frame_id", "bluerov_camera");
     publish_ros_topic_ = declare_parameter<bool>("publish_ros_topic", true);
+    const bool publish_camera_info = declare_parameter<bool>("publish_camera_info", false);
     show_window_ = declare_parameter<bool>("show_window", true);
     frame_timeout_ = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
       std::chrono::duration<double>(declare_parameter<double>("frame_timeout", 2.0)));
@@ -44,20 +48,15 @@ public:
       throw std::invalid_argument("frame_timeout and reconnect_interval must be greater than zero");
     }
 
-    if (pipeline_description_.empty()) {
-      pipeline_description_ =
-        "udpsrc port=" + std::to_string(port) +
-        " caps=\"application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96\" ! "
-        "rtpjitterbuffer latency=100 drop-on-latency=true ! "
-        "rtph264depay ! avdec_h264 ! videoconvert ! "
-        "video/x-raw,format=BGR ! appsink name=appsink max-buffers=1 drop=true sync=false";
-    }
-
     gst_init(nullptr, nullptr);
 
     if (publish_ros_topic_) {
       publisher_ = create_publisher<sensor_msgs::msg::Image>(
         "image_raw", rclcpp::SensorDataQoS());
+      if (publish_camera_info) {
+        camera_info_publisher_ = create_publisher<sensor_msgs::msg::CameraInfo>(
+          "camera_info", rclcpp::SensorDataQoS());
+      }
     }
 
     if (show_window_) {
@@ -65,8 +64,7 @@ public:
     }
 
     if (!open_pipeline()) {
-      throw std::runtime_error(
-              "Could not open the GStreamer pipeline. Check its syntax and installed plugins.");
+      schedule_reconnect("Could not open the video pipeline");
     }
 
     // try_pull_sample() below has a finite timeout, so this timer never blocks permanently.
@@ -87,7 +85,14 @@ private:
     close_pipeline();
 
     GError * error = nullptr;
-    pipeline_ = gst_parse_launch(pipeline_description_.c_str(), &error);
+    const std::string description = pipeline_description_.empty() ?
+      "udpsrc reuse=false port=" + std::to_string(active_port_) +
+      " caps=\"application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96\" ! "
+      "rtpjitterbuffer latency=100 drop-on-latency=true ! "
+      "rtph264depay ! avdec_h264 ! videoconvert ! "
+      "video/x-raw,format=BGR ! appsink name=appsink max-buffers=1 drop=true sync=false" :
+      pipeline_description_;
+    pipeline_ = gst_parse_launch(description.c_str(), &error);
     if (error != nullptr) {
       RCLCPP_ERROR(get_logger(), "Could not parse GStreamer pipeline: %s", error->message);
       g_error_free(error);
@@ -126,7 +131,11 @@ private:
     }
 
     last_frame_time_ = std::chrono::steady_clock::now();
-    RCLCPP_INFO(get_logger(), "Listening for the BlueROV video stream");
+    if (pipeline_description_.empty()) {
+      RCLCPP_INFO(get_logger(), "Listening for the BlueROV video stream on UDP port %d", active_port_);
+    } else {
+      RCLCPP_INFO(get_logger(), "Listening using the custom video pipeline");
+    }
     return true;
   }
 
@@ -151,6 +160,12 @@ private:
   {
     RCLCPP_WARN(get_logger(), "%s; restarting the video pipeline", reason.c_str());
     close_pipeline();
+    if (auto_port_fallback_ && pipeline_description_.empty() &&
+      (active_port_ == 5600 || active_port_ == 5601))
+    {
+      active_port_ = active_port_ == 5601 ? 5600 : 5601;
+      RCLCPP_INFO(get_logger(), "Trying UDP port %d next", active_port_);
+    }
     next_reconnect_time_ = std::chrono::steady_clock::now() + reconnect_interval_;
   }
 
@@ -187,7 +202,7 @@ private:
     if (pipeline_ == nullptr) {
       if (steady_now >= next_reconnect_time_) {
         if (!open_pipeline()) {
-          next_reconnect_time_ = steady_now + reconnect_interval_;
+          schedule_reconnect("Could not open the video pipeline");
         }
       }
       return;
@@ -260,6 +275,14 @@ private:
           message->data.data() + static_cast<std::size_t>(row) * message->step,
           frame.ptr(row), message->step);
       }
+      if (camera_info_publisher_) {
+        sensor_msgs::msg::CameraInfo camera_info;
+        camera_info.header = message->header;
+        camera_info.width = message->width;
+        camera_info.height = message->height;
+        // Intrinsics are unknown until a camera calibration is available.
+        camera_info_publisher_->publish(camera_info);
+      }
       publisher_->publish(std::move(message));
     }
 
@@ -288,6 +311,8 @@ private:
   }
 
   std::string pipeline_description_;
+  int active_port_{5601};
+  bool auto_port_fallback_{true};
   std::string window_name_;
   std::string frame_id_;
   bool publish_ros_topic_{};
@@ -301,6 +326,7 @@ private:
   std::optional<GstClockTime> media_time_origin_;
   std::optional<rclcpp::Time> ros_time_origin_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr publisher_;
+  rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_publisher_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

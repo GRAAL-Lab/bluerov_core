@@ -1,6 +1,8 @@
 bluerov_video_viewer:
   ros__parameters:
     port: 5601
+    # Try the other standard port on bind failure or frame timeout.
+    auto_port_fallback: true
     # Leave empty to generate the standard BlueROV H.264/RTP pipeline from `port`.
     pipeline: ""
     window_name: "BlueROV camera"
@@ -12,3 +14,5 @@ bluerov_video_viewer:
     show_window: true
     # Set false to display the stream without publishing /image_raw.
     publish_ros_topic: true
+    # Publish uncalibrated CameraInfo alongside the images when enabled.
+    publish_camera_info: false

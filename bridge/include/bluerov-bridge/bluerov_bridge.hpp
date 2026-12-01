@@ -227,6 +227,7 @@ private:
     void handleAttitude(const mavlink_message_t& msg);
 
     void handleScaledImu(const mavlink_message_t& msg);
+    void handleRawImu(const mavlink_message_t& msg);
 
     void handleScaledImu2(const mavlink_message_t& msg);
 

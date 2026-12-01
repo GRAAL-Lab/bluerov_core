@@ -1009,8 +1009,8 @@ void BlueROVBridge::receiveData(){
             handleAttitude(msg);
             break;
 
-          case MAVLINK_MSG_ID_SCALED_IMU:
-            handleScaledImu(msg);
+          case MAVLINK_MSG_ID_RAW_IMU:
+            handleRawImu(msg);
             break;
 
           case MAVLINK_MSG_ID_SCALED_IMU2:
@@ -1123,7 +1123,7 @@ void BlueROVBridge::configureDataStreams() {
   RCLCPP_INFO(this->get_logger(), "Configuring ArduSub data streams (attempt %d/3).",
               stream_config_attempts_);
   setMessageInterval(MAVLINK_MSG_ID_HEARTBEAT, 1.0f);
-  setMessageInterval(MAVLINK_MSG_ID_SCALED_IMU, imu_rate_hz_);
+  setMessageInterval(MAVLINK_MSG_ID_RAW_IMU, imu_rate_hz_);
   setMessageInterval(MAVLINK_MSG_ID_SCALED_IMU2, imu_rate_hz_);
   setMessageInterval(MAVLINK_MSG_ID_SCALED_PRESSURE2, pressure_rate_hz_);
   setMessageInterval(MAVLINK_MSG_ID_GLOBAL_POSITION_INT, 10.0f);
@@ -1479,6 +1479,21 @@ void BlueROVBridge::handleScaledImu(const mavlink_message_t& msg) {
       scaled_imu.xmag, scaled_imu.ymag, scaled_imu.zmag);
 }
 
+void BlueROVBridge::handleRawImu(const mavlink_message_t& msg) {
+  mavlink_raw_imu_t raw_imu;
+  mavlink_msg_raw_imu_decode(&msg, &raw_imu);
+  // RAW_IMU extensions may carry additional sensor instances. The primary
+  // ROS topics represent instance 0 only.
+  if (raw_imu.id != 0) {
+    return;
+  }
+  publishImuAndMag(
+      raw_imu.time_usec, 1000ULL,
+      raw_imu.xacc, raw_imu.yacc, raw_imu.zacc,
+      raw_imu.xgyro, raw_imu.ygyro, raw_imu.zgyro,
+      raw_imu.xmag, raw_imu.ymag, raw_imu.zmag);
+}
+
 void BlueROVBridge::handleScaledImu2(const mavlink_message_t& msg) {
   mavlink_scaled_imu2_t imu2;
   mavlink_msg_scaled_imu2_decode(&msg, &imu2);
@@ -1500,7 +1515,12 @@ void BlueROVBridge::publishImuAndMag(
     const int16_t xmag, const int16_t ymag, const int16_t zmag) {
   sensor_msgs::msg::Imu imu_msg;
   imu_msg.header.frame_id = imu_frame_id_;
-  imu_msg.header.stamp = ardusubBootTimeToRos(boot_time, nanoseconds_per_unit);
+  // RAW_IMU time_usec can be Unix time or time since boot.
+  if (nanoseconds_per_unit == 1000ULL && boot_time > 1000000000000ULL) {
+    imu_msg.header.stamp = rclcpp::Time(static_cast<int64_t>(boot_time * 1000ULL), RCL_SYSTEM_TIME);
+  } else {
+    imu_msg.header.stamp = ardusubBootTimeToRos(boot_time, nanoseconds_per_unit);
+  }
 
   const Eigen::Vector3d acceleration = kFrdToFlu * Eigen::Vector3d(
       static_cast<double>(xacc) * kMilligToMps2,

@@ -7,7 +7,7 @@ import os
 import sys
 
 
-CAMERA_TOPIC = "/camera/image_raw"
+CAMERA_TOPICS = ("/camera/image_raw", "/camera/camera_info")
 
 TOPICS = [
     "/auv/dvl",
@@ -27,6 +27,9 @@ TOPICS = [
     "/rosout",
     "/sonar/imu/data_raw",
     "/sonar_point_cloud",
+    "/auv/ugps/position_relative",
+    "/auv/ugps/position_global",
+    "/auv/ugps/position_ned",
 ]
 
 
@@ -36,13 +39,13 @@ def main() -> None:
         "--camera",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="record the camera image topic (default: enabled)",
+        help="record camera images and CameraInfo (default: enabled)",
     )
     options, rosbag_args = parser.parse_known_args()
 
     topics = [*TOPICS]
     if options.camera:
-        topics.append(CAMERA_TOPIC)
+        topics.extend(CAMERA_TOPICS)
 
     command = ["ros2", "bag", "record", *rosbag_args, "--topics", *topics]
     os.execvp(command[0], command)

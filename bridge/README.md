@@ -31,10 +31,12 @@ The bridge publishes `sensor_msgs/msg/MagneticField` on two topics:
 
 | ROS topic | MAVLink message | Default requested rate |
 | --- | --- | --- |
-| `/auv/imu/magnetic_field` | `SCALED_IMU` (26) | 200 Hz |
+| `/auv/imu/data_raw` | `RAW_IMU` (27), instance 0 | 200 Hz |
+| `/auv/imu/magnetic_field` | `RAW_IMU` (27), instance 0 | 200 Hz |
 | `/auv/imu/magnetic_field2` | `SCALED_IMU2` (116) | 200 Hz |
 
-Both requests use `imu_rate_hz` (5,000 µs at 200 Hz). The bridge publishes
+Both requests use `imu_rate_hz` (5,000 µs at 200 Hz); the actual rate depends
+on the autopilot stream configuration and whether it accepts the request. The bridge publishes
 in tesla with ROS FLU axes and timestamps derived from ArduSub boot time.
 `SCALED_IMU2` uses ArduSub's second compass instance. The bridge skips
 all-zero magnetic vectors because ArduSub can send this packet for a second
@@ -144,17 +146,25 @@ want to exclude previously installed viewer files.
 
 ## Launch bridge and sensors
 
-The combined launch starts the MAVLink bridge, Sonar 3D-15 driver, and A50
-DVL driver:
+The combined launch starts the MAVLink bridge, Sonar 3D-15 driver, A50 DVL
+driver, and Water Linked UGPS G2 interface:
 
 ```bash
 ros2 launch bridge bluerov_sensors.launch.py
 ```
 
 It uses the existing driver defaults: host Ethernet `192.168.2.1`, BlueOS
-`192.168.2.2`, sonar `192.168.2.197`, and DVL `192.168.2.125`. The sonar is
-also reachable at its fallback address `192.168.194.96`. Override the sensor addresses with
-`sonar_ip:=<address>` and `dvl_ip:=<address>`.
+`192.168.2.2`, sonar `192.168.2.50`, and DVL `192.168.2.95`. The sonar is
+also reachable at its fallback address `192.168.194.96`. The UGPS driver
+polls `http://192.168.2.94` directly. Override addresses with
+`sonar_ip:=<address>`, `dvl_ip:=<address>`, and `ugps_url:=http://<address>`.
+
+The UGPS publishes the G2-computed locator position without a BlueOS
+extension. Its topics are `/auv/ugps/position_relative`
+(`geometry_msgs/msg/Vector3Stamped`), `/auv/ugps/position_ned`
+(`geometry_msgs/msg/Vector3Stamped`), and `/auv/ugps/position_global`
+(`geographic_msgs/msg/GeoPointStamped`). To omit it from a launch, set
+`ugps_enabled:=false`.
 
 To start the optional UDP viewer headlessly, build it with
 `BRIDGE_ENABLE_VIDEO_VIEWER=ON` and run:
@@ -168,10 +178,16 @@ QGroundControl. Override it with `camera_port:=<port>` when launching.
 For a display window, run `ros2 launch bridge bluerov_video_viewer.launch.py`.
 
 The combined launch publishes viewer images on `/camera/image_raw`.
-`bag_recored` records both compass topics by default, alongside the sonar
-point cloud and `/sonar/imu/data_raw`.
+To also publish `sensor_msgs/msg/CameraInfo` on `/camera/camera_info`, set
+`publish_camera_info: true` under `bluerov_video_viewer.ros__parameters` in
+[`param/bluerov_video.yaml`](param/bluerov_video.yaml) and restart the launch.
+Each pair shares a timestamp, frame ID, and image dimensions. The viewer
+publishes zero intrinsics to indicate an uncalibrated camera.
+`bag_recored` records both compass topics, all three UGPS position topics,
+the sonar point cloud, and `/sonar/imu/data_raw` by default.
 
-Camera recording is enabled by default. Disable or explicitly enable it with:
+Camera recording is enabled by default and includes `CameraInfo` when the
+viewer publishes it. Disable or explicitly enable camera recording with:
 
 ```bash
 ros2 run bridge bag_recored --no-camera -o bag_without_camera
